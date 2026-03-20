@@ -11,6 +11,12 @@ get_json_value() {
     sed 's/\\\\/\\/g'
 }
 
+# Extract nested rate_limit used_percentage by window name
+get_rate_limit() {
+  local window=$1
+  echo "$input" | grep -oE "\"$window\"[^}]*\"used_percentage\" *: *[0-9.]+" | grep -oE '[0-9.]+$'
+}
+
 MODEL=$(get_json_value 'display_name')
 MODEL="${MODEL:-unknown}"
 CWD=$(get_json_value 'cwd')
@@ -62,6 +68,7 @@ YELLOW=$'\033[33m'
 RED=$'\033[31m'
 MAGENTA=$'\033[35m'
 DIM=$'\033[2m'
+BOLD=$'\033[1m'
 RESET=$'\033[0m'
 
 # Context usage color coding (based on adjusted percentage)
@@ -77,6 +84,61 @@ fi
 FILLED=$((ADJUSTED_USED_INT / 5))
 EMPTY=$((20 - FILLED))
 BAR=$(printf "%${FILLED}s" | tr ' ' '#')$(printf "%${EMPTY}s" | tr ' ' '-')
+
+# TrueColor gradient: green -> yellow -> red (based on percentage)
+gradient_color() {
+  local pct=$1
+  local r g b
+  if [ "$pct" -lt 50 ]; then
+    r=$(awk "BEGIN {printf \"%.0f\", $pct * 5.1}")
+    g=200
+    b=80
+  else
+    r=255
+    g=$(awk "BEGIN {v = 200 - ($pct - 50) * 4; printf \"%.0f\", (v > 0 ? v : 0)}")
+    b=60
+  fi
+  printf '\033[38;2;%d;%d;%dm' "$r" "$g" "$b"
+}
+
+# Fine bar with block elements (single awk call)
+fine_bar() {
+  local pct=$1
+  local width=${2:-10}
+  awk -v pct="$pct" -v w="$width" 'BEGIN {
+    if (pct < 0) pct = 0
+    if (pct > 100) pct = 100
+    filled = pct * w / 100
+    full = int(filled)
+    frac = int((filled - full) * 8)
+    split(" ,▏,▎,▍,▌,▋,▊,▉,█", blk, ",")
+    b = ""
+    for (i = 0; i < full; i++) b = b "█"
+    if (full < w) {
+      b = b blk[frac + 1]
+      for (i = 0; i < w - full - 1; i++) b = b "▒"
+    }
+    printf "%s", b
+  }'
+}
+
+# Rate limit display with fine bar and TrueColor gradient
+rate_bar() {
+  local label=$1
+  local pct=$2
+  if [ -z "$pct" ] || [ "$pct" == "null" ]; then
+    printf '%s %s▒▒▒▒▒▒▒▒▒▒%s --%% ' "$label" "$DIM" "$RESET"
+    return
+  fi
+  local pct_int=$(printf "%.0f" "$pct")
+  local color=$(gradient_color "$pct_int")
+  local bar=$(fine_bar "$pct_int")
+  printf '%s %s%s %s%%%s' "$label" "$color" "$bar" "$pct_int" "$RESET"
+}
+
+# Extract rate limits
+RATE_5H=$(get_rate_limit 'five_hour')
+RATE_7D=$(get_rate_limit 'seven_day')
 
 # Normalize backslashes to forward slashes (for Windows paths)
 CWD=$(printf '%s' "$CWD" | tr '\\' '/')
@@ -107,15 +169,19 @@ if [ -n "$CWD" ] && git -C "$CWD" rev-parse --git-dir >/dev/null 2>&1; then
   BRANCH=$(git -C "$CWD" branch --show-current 2>/dev/null)
 fi
 
-# Line 1: Location and branch (with icons)
+# Line 1: Model, location and branch
 if [ -n "$BRANCH" ]; then
-  LINE1="🔀 ${CYAN}${SHORT_DIR}${RESET} ${DIM}on${RESET} 🌿 ${MAGENTA}${BRANCH}${RESET}"
+  LINE1="🤖 ${DIM}${MODEL}${RESET} 🔀 ${CYAN}${SHORT_DIR}${RESET} ${DIM}on${RESET} 🌿 ${MAGENTA}${BRANCH}${RESET}"
 else
-  LINE1="📂 ${CYAN}${SHORT_DIR}${RESET}"
+  LINE1="🤖 ${DIM}${MODEL}${RESET} 📂 ${CYAN}${SHORT_DIR}${RESET}"
 fi
 
-# Line 2: Model, tokens, and context usage
-LINE2="🤖 ${DIM}${MODEL}${RESET} | 📊 ${GREEN}${USED_FMT}${RESET} | 🧠 ${CTX_COLOR}[${BAR}] ${ADJUSTED_USED}%${RESET} | 🔄 ${CTX_COLOR}${ADJUSTED_REMAINING}%${RESET}"
+# Line 2: Tokens and context usage
+LINE2="📊 ${GREEN}${USED_FMT}${RESET} | 🧠 ${CTX_COLOR}[${BAR}] ${ADJUSTED_USED}%${RESET} | 🔄 ${CTX_COLOR}${ADJUSTED_REMAINING}%${RESET}"
+
+# Line 3: Rate limits (Fine Bar + Gradient style)
+LINE3="🚦 $(rate_bar '5h' "$RATE_5H") ${DIM}│${RESET} $(rate_bar '7d' "$RATE_7D")"
 
 printf '%s\n' "$LINE1"
 printf '%s\n' "$LINE2"
+printf '%s\n' "$LINE3"
