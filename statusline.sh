@@ -17,6 +17,11 @@ get_rate_limit() {
   echo "$input" | grep -oE "\"$window\"[^}]*\"used_percentage\" *: *[0-9.]+" | grep -oE '[0-9.]+$'
 }
 
+# Extract effort.level (low/medium/high/xhigh/max). Empty when model doesn't support effort.
+get_effort_level() {
+  echo "$input" | grep -oE '"effort"[^}]*"level"[[:space:]]*:[[:space:]]*"[a-z]+"' | grep -oE '"[a-z]+"$' | tr -d '"'
+}
+
 MODEL=$(get_json_value 'display_name')
 MODEL="${MODEL:-unknown}"
 CWD=$(get_json_value 'cwd')
@@ -140,6 +145,20 @@ rate_bar() {
 RATE_5H=$(get_rate_limit 'five_hour')
 RATE_7D=$(get_rate_limit 'seven_day')
 
+# Extract reasoning effort and build colored display segment
+EFFORT_LEVEL=$(get_effort_level)
+EFFORT_DISPLAY=""
+if [ -n "$EFFORT_LEVEL" ]; then
+  case "$EFFORT_LEVEL" in
+    low)    EFFORT_DISPLAY=" ⚡${DIM}${EFFORT_LEVEL}${RESET}" ;;
+    medium) EFFORT_DISPLAY=" ⚡${YELLOW}${EFFORT_LEVEL}${RESET}" ;;
+    high)   EFFORT_DISPLAY=" ⚡${GREEN}${EFFORT_LEVEL}${RESET}" ;;
+    xhigh)  EFFORT_DISPLAY=" ⚡${CYAN}${EFFORT_LEVEL}${RESET}" ;;
+    max)    EFFORT_DISPLAY=" ⚡${BOLD}${MAGENTA}${EFFORT_LEVEL}${RESET}" ;;
+    *)      EFFORT_DISPLAY=" ⚡${EFFORT_LEVEL}" ;;
+  esac
+fi
+
 # Normalize backslashes to forward slashes (for Windows paths)
 CWD=$(printf '%s' "$CWD" | tr '\\' '/')
 
@@ -169,11 +188,11 @@ if [ -n "$CWD" ] && git -C "$CWD" rev-parse --git-dir >/dev/null 2>&1; then
   BRANCH=$(git -C "$CWD" branch --show-current 2>/dev/null)
 fi
 
-# Line 1: Model, location and branch
+# Line 1: Model, effort, location and branch
 if [ -n "$BRANCH" ]; then
-  LINE1="🤖 ${DIM}${MODEL}${RESET} 🔀 ${CYAN}${SHORT_DIR}${RESET} ${DIM}on${RESET} 🌿 ${MAGENTA}${BRANCH}${RESET}"
+  LINE1="🤖 ${DIM}${MODEL}${RESET}${EFFORT_DISPLAY} 🔀 ${CYAN}${SHORT_DIR}${RESET} ${DIM}on${RESET} 🌿 ${MAGENTA}${BRANCH}${RESET}"
 else
-  LINE1="🤖 ${DIM}${MODEL}${RESET} 📂 ${CYAN}${SHORT_DIR}${RESET}"
+  LINE1="🤖 ${DIM}${MODEL}${RESET}${EFFORT_DISPLAY} 📂 ${CYAN}${SHORT_DIR}${RESET}"
 fi
 
 # Line 2: Tokens and context usage
