@@ -196,7 +196,7 @@ if [[ "$CWD" =~ ^([A-Za-z]):/ ]]; then
 fi
 
 # Shorten path to max 2 levels deep (replace $HOME with ~)
-DIR="${CWD/#$HOME/~}"
+DIR="${CWD/#$HOME/\~}"
 # Count slash-separated components
 COMP_COUNT=$(printf '%s' "$DIR" | tr -cd '/' | wc -c)
 if [ "$COMP_COUNT" -gt 3 ]; then
